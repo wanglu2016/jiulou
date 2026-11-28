@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#263a33"><meta name="color-scheme" content="light">
+<title>九楼 · 开放式专业论坛</title>
+<link rel="icon" href="./mark.svg" type="image/svg+xml"><link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<header><div class="wrap mast"><a class="brand" href="./" aria-label="九楼论坛首页"><span class="brandmark" aria-hidden="true"><i></i><i></i><i></i></span>九楼<span class="word">开放式专业论坛</span></a><nav><button type="button" id="rules">论坛规则</button><button type="button" class="dark" id="account">登录 / 注册</button></nav></div></header>
+<main class="wrap">
+<section class="overview" aria-labelledby="floor-title">
+  <div class="floor-intro"><div class="location"><span class="dot"></span>楼层阅览室</div><h1 id="floor-title">一楼</h1><p id="intro">试题向所有人开放。游客可以在一楼旁听讨论。</p><div id="stats" class="stats"></div></div>
+  <div class="elevation"><div class="drawing"><div class="roof"></div><div id="tower"></div><div class="ground"></div></div><div class="elevation-note">楼层剖面 <span>01—09</span></div></div>
+</section>
+<div class="levelbar"><span>选择楼层</span><nav id="floors" aria-label="选择楼层"></nav></div>
+<div id="notice" role="status" hidden></div>
+<section class="columns" aria-label="楼层内容">
+<article class="panel"><div class="panel-head"><div><div class="eyebrow">试　题</div><h2>问题区</h2></div><button id="new-question" class="outline" hidden>＋ 出题</button></div><div class="scope" id="q-scope">所有楼层的试题均可浏览</div><div id="questions"></div><div id="q-pages" class="pages"></div></article>
+<article class="panel"><div class="panel-head"><div><div class="eyebrow">切　磋</div><h2>讨论区</h2></div><button id="new-thread" class="outline" hidden>＋ 发起讨论</button></div><div class="scope" id="t-scope">游客可旁听一楼讨论</div><div id="threads"></div><div id="t-pages" class="pages"></div></article>
+</section>
+<footer><span>九楼 · 开放式专业论坛</span><a href="https://github.com/wanglu2016/jiulou">GitHub 源代码 ↗</a></footer>
+</main>
+<dialog id="dialog" aria-labelledby="dialog-title"><div class="dialog-head"><h2 id="dialog-title"></h2><button id="close" class="close" aria-label="关闭">×</button></div><div id="dialog-body"></div></dialog>
+<div id="toast" role="status" hidden></div>
+<script type="module" src="./forum.js"></script>
+</body></html>
