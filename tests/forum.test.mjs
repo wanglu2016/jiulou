@@ -1,6 +1,6 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import { PGlite } from '@electric-sql/pglite';
 
 let db;
@@ -29,7 +29,8 @@ async function fresh() {
 }
 before(async () => {
   db = new PGlite();
-  for (const file of ['tests/auth-fixture.sql','supabase/migrations/202611280001_jiulou.sql','supabase/migrations/202611280002_register.sql'])
+  const migrations = await readdir(new URL('../supabase/migrations/',import.meta.url));
+  for (const file of ['tests/auth-fixture.sql', ...migrations.filter(f=>f.endsWith('.sql')).sort().map(f=>'supabase/migrations/'+f)])
     await db.exec(await readFile(new URL('../'+file,import.meta.url),'utf8'));
 });
 after(async () => db?.close());
@@ -141,4 +142,38 @@ test('九楼第十人触发下沉，老九楼按本层到达顺序决胜，旧�
   assert.deepEqual(b.questions.map(q=>[q.title,q.active]),[['老一楼的题',false],['原来在二楼',true]]);
   assert.equal(b.threads.length,2); await as(23); assert.equal((await board(1)).me.points,0);
   await assert.rejects(value("select jl_post(1,0,'旧楼','旧页面')"),/下沉/);
+});
+
+test('各层完整出题名单按楼层、得分、到层先后排列；公开卡片与实际出题资格一致', async () => {
+  await fresh();
+  for (let i=1; i<=23; i++) await enroll(i);
+  await db.exec('reset role');
+  // Ten residents at floor two: the tenth can still set questions downstairs.
+  for (let i=11; i<=20; i++) await db.query('update jiulou.members set floor=2 where id=$1',[uid(i)]);
+  for (let i=21; i<=23; i++) await db.query('update jiulou.members set floor=3 where id=$1',[uid(i)]);
+  await as(1); await ask(1,'测试');
+  await as(9); await answer(1);
+  await as(null);
+  const read = f => value('select jl_board_with_residents($1)', [f]);
+  const first = await read(1);
+  assert.deepEqual(first.setters.map(r=>r.number),[21,22,23,11,12,13,14,15,16,17,18,19,20,9,1,2,3,4,5,6,7,8]);
+  const {setters,...legacy} = first;
+  assert.deepEqual(legacy,await board(1));
+  assert.equal(setters.find(r=>r.number===1).active_questions,1);
+  assert.equal(setters.find(r=>r.number===9).points,1);
+  assert.equal(setters.find(r=>r.number===20).rank,10);
+  const second=await read(2);
+  assert.deepEqual(second.setters.map(r=>r.number),[21,22,23,11,12,13,14,15,16,17,18,19]);
+  assert.deepEqual((await read(9)).setters,[]);
+  const [card]=await value('select jl_residents(2,20)');
+  assert.equal(card.highest_set_floor,1);
+  assert.deepEqual(Object.keys(card).sort(),['active_questions','floor','highest_set_floor','name','number','points','rank']);
+  assert.deepEqual(await value('select jl_residents(1,99999)'),[]);
+  for (const i of [1,9,10,11,19,20,21]) {
+    await as(i);
+    for (const f of [1,2,3,9]) {
+      const b=await read(f);
+      assert.equal(b.setters.some(r=>r.number===i),b.can_set);
+    }
+  }
 });

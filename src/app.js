@@ -1,5 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
 import { config } from './config.js';
+import { installResidentCards, renderSetters, residentButton } from './residents.js';
 
 const $ = id => document.getElementById(id);
 const names = ['','一楼','二楼','三楼','四楼','五楼','六楼','七楼','八楼','九楼'];
@@ -7,6 +8,22 @@ const client = createClient(config.url,config.key,{auth:{storageKey:'jiulou-auth
 const dialog=$('dialog'), body=$('dialog-body');
 let floor=1, board=null, session=null, serial=0, modal=0, toastTimer;
 let qPages=[null], tPages=[null];
+
+const setters=document.createElement('details');
+setters.className='setters';
+setters.open=true;
+setters.hidden=true;
+$('q-scope').after(setters);
+const profiles=new Map();
+const hideResidentCard=installResidentCards(names, (number,viewingFloor)=>{
+  const key=viewingFloor+':'+number;
+  if (!profiles.has(key)) {
+    const pending=rpc('jl_residents',{p_floor:viewingFloor,p_number:number}).then(rows=>rows[0]);
+    profiles.set(key,pending);
+    pending.catch(()=>{if (profiles.get(key)===pending) profiles.delete(key);});
+  }
+  return profiles.get(key);
+});
 
 function tag(name,cls='',text='') {
   const e=document.createElement(name); if(cls)e.className=cls; e.textContent=text; return e;
@@ -20,6 +37,7 @@ function textField(label,type='text',attrs={}) {
   Object.assign(el,attrs); wrap.append(el); return [wrap,el];
 }
 function showModal(title) {
+  hideResidentCard();
   modal++; $('dialog-title').textContent=title; body.replaceChildren();
   if(!dialog.open)dialog.showModal(); dialog.scrollTop=0; return modal;
 }
@@ -40,9 +58,8 @@ async function rpc(fn,args={}) {
 function area(title,copy,action=null) {
   const e=tag('div','empty'); e.append(tag('strong','',title),tag('p','',copy));if(action)e.append(action);return e;
 }
-function author(x) {return (x.name==='居民'?'居民':x.name)+' #'+x.number;}
 function date(x){return new Date(x).toLocaleDateString('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit'});}
-function meta(...values){const e=tag('div','meta');values.filter(Boolean).forEach(x=>e.append(tag('span','',x)));return e;}
+function meta(...values){const e=tag('div','meta');values.filter(Boolean).forEach(x=>e.append(x instanceof Node ? x : tag('span','',x)));return e;}
 function makeForm(label,submit) {
   const form=tag('form','form'),note=tag('div','feedback'),actions=tag('div','form-actions'),go=tag('button','primary',label);
   note.setAttribute('role','status');go.type='submit';actions.append(go);form.append(note,actions);
@@ -68,9 +85,18 @@ function heading() {
   document.querySelectorAll('[data-floor]').forEach(b=>{
     const on=Number(b.dataset.floor)===floor;b.classList.toggle('sel',on);b.setAttribute('aria-pressed',String(on));
   });
-  $('account').textContent=session?(board?.me?.name || '我的楼层'):'登录 / 注册';
+  const account=$('account'), me=board?.me;
+  account.textContent=session?(me?.name || '我的楼层'):'登录 / 注册';
+  if (session && me) {
+    account.dataset.resident=me.number;
+    account.dataset.viewingFloor=floor;
+  } else {
+    delete account.dataset.resident;
+    delete account.dataset.viewingFloor;
+  }
 }
 function resetPanels(message) {
+  hideResidentCard();profiles.clear();setters.hidden=true;
   board=null;$('stats').replaceChildren();$('questions').replaceChildren(area(message,''));
   $('threads').replaceChildren(area(message,''));$('q-pages').replaceChildren();$('t-pages').replaceChildren();
   $('new-question').hidden=true;$('new-thread').hidden=true;$('q-scope').textContent='所有楼层的试题均可浏览';
@@ -80,7 +106,14 @@ async function refresh() {
   const ticket=++serial;heading();$('notice').hidden=true;
   if(!board)resetPanels('正在读取…');
   try{
-    const result=await rpc('jl_board',{p_floor:floor,p_before_q:qPages.at(-1),p_before_t:tPages.at(-1)});
+    const args={p_floor:floor,p_before_q:qPages.at(-1),p_before_t:tPages.at(-1)};
+    let result;
+    try {
+      result=await rpc('jl_board_with_residents',args);
+    } catch (err) {
+      if (!['PGRST202','42883'].includes(err.code)) throw err;
+      result=await rpc('jl_board',args);
+    }
     if(ticket!==serial)return;
     if(board && result.epoch!==board.epoch){
       if(dialog.open)dialog.close();qPages=[null];tPages=[null];board=null;toast('九楼已整体下沉，正在读取新楼层。');return refresh();
@@ -98,7 +131,13 @@ function pageControls(container,history,items){
   container.append(previous,tag('small','','第 '+history.length+' 页'),next);
 }
 function render() {
+  if (!dialog.open) hideResidentCard();
   heading();const b=board, me=b.me,f=b.floors[floor-1];
+  profiles.clear();
+  if (Array.isArray(b.setters)) {
+    for (const person of b.setters) profiles.set(floor+':'+person.number,person);
+    renderSetters(setters,b.setters,floor,names);
+  } else setters.hidden=true;
   $('intro').textContent=me?(b.can_write?'你可以在这里答题、发帖，也可以回复同层的讨论。':b.can_read?'你可以旁听本层讨论。升入本层后即可答题、发言。':'本层试题向你开放。到达'+names[floor-1]+'后可以旁听讨论。')
     :(floor===1?'试题向所有人开放。游客可以在一楼旁听，注册后即可发言。':'你可以浏览本层全部试题。成为'+names[floor-1]+'居民后可以旁听讨论。');
   $('stats').replaceChildren();
@@ -111,11 +150,17 @@ function render() {
   $('new-question').hidden=!b.can_set;$('new-thread').hidden=!b.can_write;
   const qs=$('questions'),ts=$('threads');qs.replaceChildren();ts.replaceChildren();
   for(const q of b.questions.slice(0,20)) {
-    const row=button('',()=>openQuestion(q),'row');row.append(meta(q.active?'有效题 · 1 分':'零分题',q.options.length+' 个选项',q.solved?'已答对':null),tag('span','row-title',q.title),meta(author(q),date(q.created)));qs.append(row);
+    const row=tag('div','row');
+    row.append(meta(q.active?'有效题 · 1 分':'零分题',q.options.length+' 个选项',q.solved?'已答对':null),
+      button(q.title,()=>openQuestion(q),'row-title row-open'),meta(residentButton(q,floor),date(q.created)));
+    qs.append(row);
   }
   if(!b.questions.length)qs.append(area('还没有试题',b.can_set?'你拥有本层出题权，可以出第一道题。':'本层前九名和楼上居民可以在这里出题。'));
   for(const t of b.threads.slice(0,20)){
-    const row=button('',()=>openThread(t.id),'row');row.append(tag('span','row-title',t.title),meta(author(t),date(t.created),t.replies+' 条回复'));ts.append(row);
+    const row=tag('div','row');
+    row.append(button(t.title,()=>openThread(t.id),'row-title row-open'),
+      meta(residentButton(t,floor),date(t.created),t.replies+' 条回复'));
+    ts.append(row);
   }
   if(!b.can_read)ts.append(area('本层讨论尚未开放给你','试题仍可自由浏览。'));
   else if(!b.threads.length)ts.append(area('还没有讨论',b.can_write?'你可以从一个值得切磋的问题开始。':me?'本层居民发起讨论后，你可以在这里旁听。':'注册成为一楼居民后，就能发起第一场讨论。',!session?button('注册入楼',()=>openAuth(true),'outline'):null));
@@ -123,7 +168,7 @@ function render() {
 }
 function openQuestion(q){
   const snapshot=board, f=floor, version=showModal(names[f]+' · 试题');
-  body.append(meta(q.active?'有效题 · 1 分':'零分题',author(q)),tag('h3','question-title',q.title));
+  body.append(meta(q.active?'有效题 · 1 分':'零分题',residentButton(q,f)),tag('h3','question-title',q.title));
   const {form,add,go}=makeForm('提交答案',async note=>{
     const picks=Array.from(list.querySelectorAll('input:checked'),x=>Number(x.value));
     if(!picks.length)throw Error('请至少选择一个选项。');
@@ -170,7 +215,7 @@ async function openThread(id){
   const version=showModal('讨论');body.append(tag('p','hint','正在读取…'));
   try{
     const t=await rpc('jl_thread',{p_id:id,p_after:0});if(version!==modal)return;
-    body.replaceChildren(meta(names[t.floor],author(t),date(t.created)),tag('h3','thread-title',t.title),tag('p','bodytext',t.body),tag('h3','','回复'));
+    body.replaceChildren(meta(names[t.floor],residentButton(t,t.floor),date(t.created)),tag('h3','thread-title',t.title),tag('p','bodytext',t.body),tag('h3','','回复'));
     const replies=tag('div');body.append(replies);
     const load=button('继续读取回复',async ()=>{
       load.disabled=true;
@@ -179,7 +224,7 @@ async function openThread(id){
     });
     let cursor=0;
     function append(items){
-      for(const r of items.slice(0,30)){const el=tag('div','reply');el.append(meta(author(r),date(r.created)),tag('p','bodytext',r.body));replies.append(el);cursor=r.id;}
+      for(const r of items.slice(0,30)){const el=tag('div','reply');el.append(meta(residentButton(r,t.floor),date(r.created)),tag('p','bodytext',r.body));replies.append(el);cursor=r.id;}
       load.hidden=items.length<=30;
     }
     append(t.replies);if(!t.replies.length)replies.append(tag('p','hint','暂无回复。'));
@@ -202,7 +247,7 @@ function openRules(){
 function openAuth(register=false) {
   if(session){
     showModal('我的楼层');const me=board?.me;
-    if(me){body.append(tag('h3','thread-title',author(me)),tag('p','',names[me.floor]+'居民 · 本层 '+me.points+' 分 · 第 '+me.rank+' 名'),button('前往'+names[me.floor],()=>floorLink(me.floor)));}
+    if(me){const name=tag('h3','thread-title');name.append(residentButton(me,floor));body.append(name,tag('p','',names[me.floor]+'居民 · 本层 '+me.points+' 分 · 第 '+me.rank+' 名'),button('前往'+names[me.floor],()=>floorLink(me.floor)));}
     const signout=button('退出登录',async()=>{signout.disabled=true;const {error}=await client.auth.signOut({scope:'local'});if(error){signout.disabled=false;toast(describeError(error));}else{dialog.close();toast('已退出登录。');}},'ghost');
     body.append(signout);return;
   }
@@ -230,7 +275,7 @@ function openAuth(register=false) {
   body.append(form);
 }
 $('rules').onclick=openRules;$('account').onclick=()=>openAuth(false);$('new-question').onclick=composeQuestion;$('new-thread').onclick=composeThread;
-$('close').onclick=()=>dialog.close();dialog.addEventListener('close',()=>{modal++;body.replaceChildren();});
+$('close').onclick=()=>dialog.close();dialog.addEventListener('close',()=>{hideResidentCard();modal++;body.replaceChildren();});
 dialog.addEventListener('click',e=>{if(e.target===dialog){const r=dialog.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)dialog.close();}});
 floor=fromHash();
 let identity;
