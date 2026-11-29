@@ -83,7 +83,7 @@ function fromHash(){const m=/^#f([1-9])$/.exec(location.hash);return m?Number(m[
 window.addEventListener('hashchange',()=>selectFloor(fromHash()));
 function heading() {
   if ($('language-link')) $('language-link').hash=floor===1?'':'f'+floor;
-  $('floor-title').textContent=names[floor];document.title=names[floor]+l(' · 九楼论坛',"  · Jiulou");
+  $('floor-title').textContent=names[floor];document.title=names[floor]+l(' · 九楼论坛'," · Jiulou");
   document.querySelectorAll('[data-floor]').forEach(b=>{
     const on=Number(b.dataset.floor)===floor;b.classList.toggle('sel',on);b.setAttribute('aria-pressed',String(on));
   });
@@ -143,17 +143,17 @@ function render() {
   $('intro').textContent=me?(b.can_write?l('你可以在这里答题、发帖，也可以回复同层的讨论。',"You can answer questions, start discussions and reply here."):b.can_read?l('你可以旁听本层讨论。升入本层后即可答题、发言。',"You can read discussions here. Reach this floor to answer or post."):l('本层试题向你开放。到达',"Questions here are public. Discussions open when you reach ")+names[floor-1]+l('后可以旁听讨论。',"."))
     :(floor===1?l('试题向所有人开放。游客可以在一楼旁听，注册后即可发言。',"Anyone can read the questions. Guests can read discussions on Floor 1. Join to take part."):l('你可以浏览本层全部试题。成为',"Questions here are public. Discussions open when you reach ")+names[floor-1]+l('居民后可以旁听讨论。',"."));
   $('stats').replaceChildren();
-  for(const [v,label] of [[f.residents,l('本层居民',"residents")],[f.active,l('有效试题',"scored questions")]]){
+  for(const [v,label] of [[f.residents,l('本层居民',f.residents===1?"resident":"residents")],[f.active,l('有效试题',f.active===1?"scored question":"scored questions")]]){
     const item=tag('span');item.append(tag('b','',String(v)),document.createTextNode(label));$('stats').append(item);
   }
-  if(me){const s=tag('span','',names[me.floor]+l('居民 · ',"  resident · ")+me.points+l(' 分',"  pts"));$('stats').append(s);}
+  if(me){const s=tag('span','',names[me.floor]+l('居民 · '," resident · ")+me.points+l(' 分'," pts"));$('stats').append(s);}
   $('q-scope').textContent=b.can_set?l('你可以在本层出题',"You can set questions on this floor."):l('所有楼层的试题均可浏览',"Questions on every floor are public.");
   $('t-scope').textContent=b.can_write?l('你可以发起讨论和回复',"You can start discussions and reply."):b.can_read?l('你可以旁听本层讨论',"You can read discussions here."):l('到达',"Read discussions when you reach ")+names[floor-1]+l('后可旁听',".");
   $('new-question').hidden=!b.can_set;$('new-thread').hidden=!b.can_write;
   const qs=$('questions'),ts=$('threads');qs.replaceChildren();ts.replaceChildren();
   for(const q of b.questions.slice(0,20)) {
     const row=tag('div','row');
-    row.append(meta(q.active?l('有效题 · 1 分',"Scored · 1 point"):l('零分题',"Unscored"),q.options.length+l(' 个选项',"  options"),q.solved?l('已答对',"Solved"):null),
+    row.append(meta(q.active?l('有效题 · 1 分',"Scored · 1 point"):l('零分题',"Unscored"),q.options.length+l(' 个选项'," options"),q.solved?l('已答对',"Solved"):null),
       button(q.title,()=>openQuestion(q),'row-title row-open'),meta(residentButton(q,floor),date(q.created)));
     qs.append(row);
   }
@@ -161,7 +161,7 @@ function render() {
   for(const t of b.threads.slice(0,20)){
     const row=tag('div','row');
     row.append(button(t.title,()=>openThread(t.id),'row-title row-open'),
-      meta(residentButton(t,floor),date(t.created),t.replies+l(' 条回复',"  replies")));
+      meta(residentButton(t,floor),date(t.created),t.replies+l(' 条回复',t.replies===1?" reply":" replies")));
     ts.append(row);
   }
   if(!b.can_read)ts.append(area(l('本层讨论尚未开放给你',"Discussions are beyond your reading floor"),l('试题仍可自由浏览。',"You can still browse the questions.")));
@@ -169,7 +169,7 @@ function render() {
   pageControls($('q-pages'),qPages,b.questions);pageControls($('t-pages'),tPages,b.threads);
 }
 function openQuestion(q){
-  const snapshot=board, f=floor, version=showModal(names[f]+l(' · 试题',"  · Question"));
+  const snapshot=board, f=floor, version=showModal(names[f]+l(' · 试题'," · Question"));
   body.append(meta(q.active?l('有效题 · 1 分',"Scored · 1 point"):l('零分题',"Unscored"),residentButton(q,f)),tag('h3','question-title',q.title));
   const {form,add,go}=makeForm(l('提交答案',"Submit answer"),async note=>{
     const picks=Array.from(list.querySelectorAll('input:checked'),x=>Number(x.value));
@@ -187,7 +187,7 @@ function openQuestion(q){
   if(!snapshot.can_write)go.hidden=true;body.append(form);
 }
 function composeQuestion(){
-  const f=floor,epoch=board.epoch,version=showModal(l('在',"")+names[f]+l('出题',"  · Set a question"));
+  const f=floor,epoch=board.epoch,version=showModal(l('在',"")+names[f]+l('出题'," · Set a question"));
   const [wt,title]=textField(l('题干',"Question"),'textarea',{rows:3,required:true,maxLength:4000});
   const [wo,options]=textField(l('选项 · 每行一个',"Options · one per line"),'textarea',{rows:6,required:true,placeholder:l('第一个选项\n第二个选项',"First option\nSecond option")});
   const [wa,correct]=textField(l('正确选项的序号',"Correct option numbers"),'text',{required:true,placeholder:l('例如 1、3、5',"e.g. 1, 3, 5")});
@@ -210,7 +210,7 @@ function postForm(f,epoch,parent=null,onDone){
   if(!parent)add(wt);add(wb);return form;
 }
 function composeThread(){
-  const f=floor, version=showModal(l('在',"")+names[f]+l('发起讨论',"  · Start a discussion"));
+  const f=floor, version=showModal(l('在',"")+names[f]+l('发起讨论'," · Start a discussion"));
   body.append(postForm(f,board.epoch,null,async id=>{if(version!==modal)return;tPages=[null];await refresh();await openThread(id);}));
 }
 async function openThread(id){
@@ -249,7 +249,7 @@ function openRules(){
 function openAuth(register=false) {
   if(session){
     showModal(l('我的楼层',"My floor"));const me=board?.me;
-    if(me){const name=tag('h3','thread-title');name.append(residentButton(me,floor));body.append(name,tag('p','',names[me.floor]+l('居民 · 本层 ',"  resident · ")+me.points+l(' 分 · 第 ',"  pts · rank ")+me.rank+l(' 名',"")),button(l('前往',"Go to ")+names[me.floor],()=>floorLink(me.floor)));}
+    if(me){const name=tag('h3','thread-title');name.append(residentButton(me,floor));body.append(name,tag('p','',names[me.floor]+l('居民 · 本层 '," resident · ")+me.points+l(' 分 · 第 '," pts · rank ")+me.rank+l(' 名',"")),button(l('前往',"Go to ")+names[me.floor],()=>floorLink(me.floor)));}
     const signout=button(l('退出登录',"Sign out"),async()=>{signout.disabled=true;const {error}=await client.auth.signOut({scope:'local'});if(error){signout.disabled=false;toast(describeError(error));}else{dialog.close();toast(l('已退出登录。',"Signed out."));}},'ghost');
     body.append(signout);return;
   }

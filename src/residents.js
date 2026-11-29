@@ -65,14 +65,14 @@ export function installResidentCards(names,lookup) {
     const title=document.createElement('strong');
     title.textContent=residentLabel(person);
     const standing=document.createElement('p');
-    standing.textContent=names[person.floor]+l('居民 · ',"  resident · ")+person.points+l(' 分 · 所在楼层第 ',"  pts · rank ")+person.rank+l(' 名',"");
+    standing.textContent=names[person.floor]+l('居民 · '," resident · ")+person.points+l(' 分 · 所在楼层第 '," pts · rank ")+person.rank+l(' 名',"");
     const details=document.createElement('dl');
     const highest=person.highest_set_floor;
     const range=highest===0 ? l('暂无',"None") : highest===1 ? names[1] : l('一楼至',"Floor 1 through ")+names[highest];
     const fields=[
       [l('可出题楼层',"Can set questions on"),range],
-      [names[floor]+l('出题权',"  setting rights"),highest>=floor?l('有',"Yes"):l('无',"No")],
-      [names[floor]+l('有效题',"  scored questions"),person.active_questions+l(' 道',"")]
+      [names[floor]+l('出题权'," setting rights"),highest>=floor?l('有',"Yes"):l('无',"No")],
+      [names[floor]+l('有效题'," scored questions"),person.active_questions+l(' 道',"")]
     ];
     for (const [key,value] of fields) {
       const dt=document.createElement('dt'), dd=document.createElement('dd');
