@@ -16,6 +16,7 @@ async function as(i) {
 }
 async function enroll(i) {
   await db.exec('reset role');
+  await value('select jl_reserve_signup($1,$2)',[i.toString(16).padStart(64,'0'),uid(i)]);
   await db.query('insert into auth.users values ($1)',[uid(i)]);
   await as(i);
   await value('select jl_join($1)', ['居民'+i]);
@@ -25,7 +26,7 @@ const ask = (f, title, active=true, options=['甲','乙','丙'], answers=[1,3]) 
   value('select jl_question($1,0,$2,$3,$4,$5)',[f,title,options,answers,active]);
 const answer = (id,picks=[3,1]) => value('select jl_answer($1,0,$2)',[id,picks]);
 async function fresh() {
-  await db.exec("reset role; truncate jiulou.posts,jiulou.solves,jiulou.questions,jiulou.members,auth.users restart identity; update jiulou.state set epoch=0;");
+  await db.exec("reset role; truncate jiulou.signup_windows,jiulou.posts,jiulou.solves,jiulou.questions,jiulou.members,auth.users restart identity; update jiulou.state set epoch=0;");
 }
 before(async () => {
   db = new PGlite();
@@ -176,4 +177,27 @@ test('各层完整出题名单按楼层、得分、到层先后排列；公开�
       assert.equal(b.setters.some(r=>r.number===i),b.can_set);
     }
   }
+});
+
+test('注册窗口只计一次成功，同地址共享，失败或过期可重试，登录不需要注册名额',async()=>{
+  await fresh();
+  const key='ab'.repeat(32),reserve=id=>value('select jl_reserve_signup($1,$2)',[key,uid(id)]);
+  const release=id=>value('select jl_release_signup($1,$2)',[key,uid(id)]);
+  await as(null);await assert.rejects(reserve(1),/permission denied/);
+  await as(1);await assert.rejects(reserve(1),/permission denied/);
+  await db.exec('reset role; set role service_role');
+  assert.equal(await reserve(1),0);
+  assert.ok(await reserve(2)>0);
+  await release(2);assert.ok(await reserve(2)>0);
+  await release(1);assert.equal(await reserve(2),0);
+  await db.exec('reset role');
+  await assert.rejects(db.query('insert into auth.users(id) values ($1)',[uid(3)]),/registration endpoint/);
+  await db.query("insert into auth.users(id,email,email_confirmed_at) values ($1,'one@residents.jiulou.invalid',now())",[uid(2)]);
+  await release(2);
+  const seconds=await reserve(3);assert.ok(seconds>=3590 && seconds<=3600);
+  await as(2);assert.equal((await board(1)).me.floor,1);
+  await db.exec("reset role; update jiulou.signup_windows set expires_at=now()-interval '1 second'");
+  assert.equal(await reserve(3),0);
+  await db.exec('begin');await db.query('insert into auth.users(id) values ($1)',[uid(3)]);await db.exec('rollback');
+  await release(3);assert.equal(await reserve(4),0);
 });

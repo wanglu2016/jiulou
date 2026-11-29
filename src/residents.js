@@ -1,3 +1,4 @@
+import {l} from './language.js';
 // Public profiles are addressed by resident number, which also distinguishes namesakes.
 export function residentLabel(person) {
   return person.name+' #'+person.number;
@@ -10,13 +11,13 @@ export function residentButton(person, floor) {
   el.dataset.resident=person.number;
   el.dataset.viewingFloor=floor;
   el.textContent=residentLabel(person);
-  el.setAttribute('aria-label',el.textContent+'，查看居民资料');
+  el.setAttribute('aria-label',el.textContent+l('，查看居民资料'," · View resident profile"));
   return el;
 }
 
 export function renderSetters(container, people, floor, names) {
   const summary=document.createElement('summary');
-  summary.textContent='有出题权的居民 · '+people.length+' 位';
+  summary.textContent=l('有出题权的居民 · ',"Question setters · ")+people.length+l(' 位',"");
   const list=document.createElement('div');
   list.className='setter-list';
   let group, lastFloor;
@@ -33,7 +34,7 @@ export function renderSetters(container, people, floor, names) {
     }
     group.append(residentButton(person,floor));
   }
-  if (!people.length) list.textContent='这一层暂时没有居民拥有出题权。';
+  if (!people.length) list.textContent=l('这一层暂时没有居民拥有出题权。',"No residents currently have setting rights on this floor.");
   container.replaceChildren(summary,list);
   container.hidden=false;
 }
@@ -64,14 +65,14 @@ export function installResidentCards(names,lookup) {
     const title=document.createElement('strong');
     title.textContent=residentLabel(person);
     const standing=document.createElement('p');
-    standing.textContent=names[person.floor]+'居民 · '+person.points+' 分 · 所在楼层第 '+person.rank+' 名';
+    standing.textContent=names[person.floor]+l('居民 · ',"  resident · ")+person.points+l(' 分 · 所在楼层第 ',"  pts · rank ")+person.rank+l(' 名',"");
     const details=document.createElement('dl');
     const highest=person.highest_set_floor;
-    const range=highest===0 ? '暂无' : highest===1 ? names[1] : '一楼至'+names[highest];
+    const range=highest===0 ? l('暂无',"None") : highest===1 ? names[1] : l('一楼至',"Floor 1 through ")+names[highest];
     const fields=[
-      ['可出题楼层',range],
-      [names[floor]+'出题权',highest>=floor?'有':'无'],
-      [names[floor]+'有效题',person.active_questions+' 道']
+      [l('可出题楼层',"Can set questions on"),range],
+      [names[floor]+l('出题权',"  setting rights"),highest>=floor?l('有',"Yes"):l('无',"No")],
+      [names[floor]+l('有效题',"  scored questions"),person.active_questions+l(' 道',"")]
     ];
     for (const [key,value] of fields) {
       const dt=document.createElement('dt'), dd=document.createElement('dd');
@@ -87,17 +88,17 @@ export function installResidentCards(names,lookup) {
     anchor=el;
     const floor=Number(el.dataset.viewingFloor);
     el.setAttribute('aria-describedby',card.id);
-    card.textContent='正在读取居民信息…';
+    card.textContent=l('正在读取居民信息…',"Loading resident profile…");
     (el.closest('dialog[open]') || document.body).append(card);
     position();
     try {
       const person=await lookup(Number(el.dataset.resident),floor);
       if (anchor!==el) return;
       if (person) display(person,floor);
-      else card.textContent='暂无这位居民的信息。';
+      else card.textContent=l('暂无这位居民的信息。',"Profile unavailable.");
     } catch {
       if (anchor!==el) return;
-      card.textContent='暂时无法读取居民信息。';
+      card.textContent=l('暂时无法读取居民信息。',"Could not load this profile.");
     }
     position();
   }

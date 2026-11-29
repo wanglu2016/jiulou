@@ -21,6 +21,7 @@ def expect(query, value):
 # Local fixture only. Refuse a database with existing users.
 expect("select count(*) from auth.users", "0")
 for i in range(1,12):
+    assert sql(f"select jl_reserve_signup('{i:064x}','{user(i)}')")=="0"
     sql(f"insert into auth.users(id) values ('{user(i)}')")
 for i in range(1,10):
     member(i,"select jl_join('成员')")
@@ -38,3 +39,8 @@ with ThreadPoolExecutor(8) as pool:
 assert gains.count("true")==1
 expect(f"select points from jiulou.standing where id='{user(4)}'","1")
 print("PASS · 并发注册仅晋升两个名额，同时答对八次仅计一分")
+
+# Independent Edge workers racing to register from the same address.
+with ThreadPoolExecutor(6) as pool:
+    leases=list(pool.map(lambda i: sql(f"select jl_reserve_signup('{99:064x}','{user(i)}')"),range(100,106)))
+assert leases.count("0")==1, leases
