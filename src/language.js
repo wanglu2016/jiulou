@@ -1,6 +1,7 @@
 export const english=document.documentElement.lang==='en';
 export const l=(zh,en)=>english?en:zh;
 const errors={
+  '本账号已用完这道题的两次答题机会。':'You have used both attempts for this question.',
   '当前楼层还不能在这里发言。':'Reach this floor to post here.',
   '昵称最多 40 字。':'Use up to 40 characters for your nickname.',
   '本层出题权属于楼上居民和本层前九名。':'Only residents above this floor and the top nine here can set questions.',

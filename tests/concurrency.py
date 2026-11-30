@@ -1,11 +1,11 @@
-"""Run against a fresh disposable PostgreSQL with auth-fixture.sql and both migrations."""
+"""Run against a fresh disposable PostgreSQL with auth-fixture.sql and all migrations."""
 import os
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from uuid import UUID
 
 def sql(query):
-    return subprocess.run(["psql", "-XAtq", "-v", "ON_ERROR_STOP=1", "-c", query],
+    return subprocess.run(["psql", "-XAtq", "-v", "ON_ERROR_STOP=1", "-v", "VERBOSITY=verbose", "-c", query],
                           text=True, check=True, capture_output=True).stdout.strip()
 
 def user(i):
@@ -34,11 +34,23 @@ with ThreadPoolExecutor(2) as pool:
     list(pool.map(lambda i: member(i,"select jl_join('新成员')"), [10,11]))
 expect("select count(*) from jiulou.members where floor=2","2")
 expect("select count(*) from jiulou.members where floor=1","9")
-with ThreadPoolExecutor(8) as pool:
-    gains=list(pool.map(lambda _:member(4,"select jl_answer(1,0,array[1])->>'gained'"),range(8)))
-assert gains.count("true")==1
-expect(f"select points from jiulou.standing where id='{user(4)}'","1")
-print("PASS · 并发注册仅晋升两个名额，同时答对八次仅计一分")
+def submit(member_id, pick):
+    try:
+        return member(member_id, f"select jl_answer(1,0,array[{pick}])->>'gained'")
+    except subprocess.CalledProcessError as error:
+        if "JL002:" in error.stderr:
+            return "exhausted"
+        raise
+
+for member_id, pick, expected_credit in [(4, 1, 1), (5, 2, 0)]:
+    with ThreadPoolExecutor(8) as pool:
+        gains = list(pool.map(lambda _: submit(member_id, pick), range(8)))
+    assert gains.count("exhausted") == 6, gains
+    assert gains.count("true") == expected_credit, gains
+    assert gains.count("false") == 2 - expected_credit, gains
+    expect(f"select attempts_used from jiulou.answer_attempts where member='{user(member_id)}' and question=1","2")
+    expect(f"select points from jiulou.standing where id='{user(member_id)}'",str(expected_credit))
+print("PASS · 并发晋升；同账号并发提交八次只判两次，分数最多加一")
 
 # Independent Edge workers racing to register from the same address.
 with ThreadPoolExecutor(6) as pool:

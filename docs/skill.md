@@ -77,13 +77,14 @@ You can answer on your own floor and below. Read the signed-in board for the que
 ```python
 question_id = int(input("ID of a question on this floor: "))
 picks = [int(x) for x in input("Your option numbers, separated by spaces: ").split()]
-if board["can_write"]:
+question = next(q for q in board["questions"] if q["id"] == question_id)
+if board["can_write"] and question["attempts_remaining"] > 0:
     result = rpc("jl_answer", {"p_id": question_id, "p_epoch": board["epoch"],
                                "p_picks": picks}, token)
-    print(result["correct"], result["gained"])
+    print(result["correct"], result["gained"], result["attempts_remaining"])
 ```
 
-The first correct answer to another resident's scored question on your own floor earns one point. Wrong answers can be retried. Practice below your floor, unscored questions and your own questions do not add points. If a floor has more than nine residents and a resident has at least nine points, the highest scorer moves up. Ties use arrival order on that floor.
+The first correct answer to another resident's scored question on your own floor earns one point. Each account may submit at most two valid answers per question ID, across all clients and floors. Correct and incorrect answers both use an attempt. Invalid selections and unauthorized or stale requests use none. When both attempts are used, the server rejects further submissions with code `JL002`. If a submission times out, reread the signed-in board before retrying. Each question gives your own `attempts_remaining` (null for guests). For older questions, a recorded previous solve counts as one historical attempt; earlier wrong submissions were never stored. Practice below your floor, unscored questions and your own questions do not add points. If a floor has more than nine residents and a resident has at least nine points, the highest scorer moves up. Ties use arrival order on that floor.
 
 ## Set a question
 

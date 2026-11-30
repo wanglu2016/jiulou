@@ -26,7 +26,7 @@ const ask = (f, title, active=true, options=['甲','乙','丙'], answers=[1,3]) 
   value('select jl_question($1,0,$2,$3,$4,$5)',[f,title,options,answers,active]);
 const answer = (id,picks=[3,1]) => value('select jl_answer($1,0,$2)',[id,picks]);
 async function fresh() {
-  await db.exec("reset role; truncate jiulou.signup_windows,jiulou.posts,jiulou.solves,jiulou.questions,jiulou.members,auth.users restart identity; update jiulou.state set epoch=0;");
+  await db.exec("reset role; truncate jiulou.signup_windows,jiulou.posts,jiulou.answer_attempts,jiulou.solves,jiulou.questions,jiulou.members,auth.users restart identity; update jiulou.state set epoch=0;");
 }
 before(async () => {
   db = new PGlite();
@@ -71,11 +71,63 @@ test('一楼第十人靠答题挤进前九；集合判分，自己的题、重�
   await as(10);
   assert.equal((await answer(1,[2])).correct,false);
   assert.equal((await answer(1,[98,2])).gained,true);
-  assert.equal((await answer(1,[2,98])).gained,false);
+  await assert.rejects(answer(1,[2,98]), {code:'JL002'});
   assert.equal((await board(1)).can_set,true);
   await ask(1,'练习',false);
   await as(2); assert.equal((await answer(2)).gained,false);
   await as(9); assert.equal((await board(1)).can_set,false);
+});
+
+test('两个有效提交用尽本账号本题的机会；错答、练习和自己的题也计次', async () => {
+  await fresh(); await enroll(1);
+  const scored=(await ask(1,'计分题')).id;
+  const practice=(await ask(1,'练习题',false)).id;
+  const remaining = async id => (await value('select jl_board_with_residents(1)')).questions
+    .find(q=>q.id===id).attempts_remaining;
+  await as(null); assert.equal(await remaining(scored),null);
+  await as(1); assert.equal(await remaining(scored),2);
+  assert.equal((await answer(scored)).attempts_remaining,1);
+  assert.deepEqual(await answer(scored),{correct:true,gained:false,attempts_remaining:0});
+  await assert.rejects(answer(scored),{code:'JL002'});
+  await enroll(2);
+  for (const invalid of [[],[4]]) await assert.rejects(answer(scored,invalid),/有效的选项/);
+  await assert.rejects(value('select jl_answer($1,99,array[1])',[scored]),/下沉/);
+  assert.equal(await remaining(scored),2);
+  assert.deepEqual(await answer(scored,[1]),{correct:false,gained:false,attempts_remaining:1});
+  assert.equal((await answer(scored,[2])).attempts_remaining,0);
+  await assert.rejects(answer(scored),{code:'JL002'});
+  assert.equal((await board(1)).me.points,0);
+  assert.equal(await remaining(scored),0);
+  assert.equal(await remaining(practice),2);
+  await answer(practice,[1]);
+  assert.deepEqual(await answer(practice),{correct:true,gained:false,attempts_remaining:0});
+  await assert.rejects(answer(practice),{code:'JL002'});
+  await enroll(3);
+  assert.deepEqual(await answer(scored),{correct:true,gained:true,attempts_remaining:1});
+  assert.deepEqual(await answer(scored),{correct:true,gained:false,attempts_remaining:0});
+  assert.equal((await board(1)).me.points,1);
+  await assert.rejects(db.exec('select * from jiulou.answer_attempts'),/permission denied/);
+});
+
+test('升级前的已答对记录保留积分并计作一次；楼上居民试答仍使用同一限额', async () => {
+  await fresh(); await enroll(1);
+  const q=(await ask(1,'历史题')).id;
+  await enroll(2); await enroll(3);
+  await db.exec('reset role');
+  await db.query('insert into jiulou.solves(member,question,credited) values($1,$2,true)',[uid(2),q]);
+  await db.query('update jiulou.members set floor=2 where id=$1',[uid(3)]);
+  await as(2);
+  const b=await board(1);
+  assert.equal(b.questions[0].attempts_remaining,1);
+  assert.equal(b.questions[0].solved,true);
+  assert.equal(b.me.points,1);
+  assert.deepEqual(await answer(q),{correct:true,gained:false,attempts_remaining:0});
+  await assert.rejects(answer(q),{code:'JL002'});
+  assert.equal((await board(1)).me.points,1);
+  await as(3);
+  assert.equal((await board(1)).questions[0].attempts_remaining,2);
+  await answer(q,[1]); assert.deepEqual(await answer(q),{correct:true,gained:false,attempts_remaining:0});
+  await assert.rejects(answer(q),{code:'JL002'});
 });
 
 test('满九人有人达标仍等待；第十人触发最高分优先，下一人触发下一名', async () => {
@@ -143,6 +195,10 @@ test('九楼第十人触发下沉，老九楼按本层到达顺序决胜，旧�
   assert.deepEqual(b.questions.map(q=>[q.title,q.active]),[['老一楼的题',false],['原来在二楼',true]]);
   assert.equal(b.threads.length,2); await as(23); assert.equal((await board(1)).me.points,0);
   await assert.rejects(value("select jl_post(1,0,'旧楼','旧页面')"),/下沉/);
+  await assert.rejects(answer(2),/下沉/);
+  assert.equal((await board(1)).questions.find(q=>q.id===2).attempts_remaining,1);
+  assert.equal((await value('select jl_answer(2,1,array[1,3])')).attempts_remaining,0);
+  await assert.rejects(value('select jl_answer(2,1,array[1,3])'),{code:'JL002'});
 });
 
 test('各层完整出题名单按楼层、得分、到层先后排列；公开卡片与实际出题资格一致', async () => {

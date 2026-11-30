@@ -153,7 +153,8 @@ function render() {
   const qs=$('questions'),ts=$('threads');qs.replaceChildren();ts.replaceChildren();
   for(const q of b.questions.slice(0,20)) {
     const row=tag('div','row');
-    row.append(meta(q.active?l('有效题 · 1 分',"Scored · 1 point"):l('零分题',"Unscored"),q.options.length+l(' 个选项'," options"),q.solved?l('已答对',"Solved"):null),
+    row.append(meta(q.active?l('有效题 · 1 分',"Scored · 1 point"):l('零分题',"Unscored"),q.options.length+l(' 个选项'," options"),q.solved?l('已答对',"Solved"):null,
+      b.can_write && Number.isInteger(q.attempts_remaining)?attemptsLabel(q.attempts_remaining):null),
       button(q.title,()=>openQuestion(q),'row-title row-open'),meta(residentButton(q,floor),date(q.created)));
     qs.append(row);
   }
@@ -168,23 +169,57 @@ function render() {
   else if(!b.threads.length)ts.append(area(l('还没有讨论',"No discussions yet"),b.can_write?l('你可以从一个值得切磋的问题开始。',"Start a discussion on a question worth exploring."):me?l('本层居民发起讨论后，你可以在这里旁听。',"Discussions started here will appear here."):l('注册成为一楼居民后，就能发起第一场讨论。',"Join Floor 1 to start a discussion."),!session?button(l('注册入楼',"Join Floor 1"),()=>openAuth(true),'outline'):null));
   pageControls($('q-pages'),qPages,b.questions);pageControls($('t-pages'),tPages,b.threads);
 }
+function attemptsLabel(remaining) {
+  return l(`剩余 ${remaining} 次，共 2 次`,`${remaining} of 2 attempts left`);
+}
 function openQuestion(q){
   const snapshot=board, f=floor, version=showModal(names[f]+l(' · 试题'," · Question"));
   body.append(meta(q.active?l('有效题 · 1 分',"Scored · 1 point"):l('零分题',"Unscored"),residentButton(q,f)),tag('h3','question-title',q.title));
-  const {form,add,go}=makeForm(l('提交答案',"Submit answer"),async note=>{
-    const picks=Array.from(list.querySelectorAll('input:checked'),x=>Number(x.value));
-    if(!picks.length)throw Error(l('请至少选择一个选项。',"Select at least one option."));
-    const result=await rpc('jl_answer',{p_id:q.id,p_epoch:snapshot.epoch,p_picks:picks});
-    if(version!==modal)return;
-    const oldFloor=snapshot.me.floor;
-    note.textContent=result.correct?(result.gained?l('答对了，本层获得 1 分。',"Correct. You earned one point on your floor."):l('答对了，本次不再计分。',"Correct. No additional point this time.")):l('答案不完全正确，可以重新选择。',"That set of options is incorrect. You can try again.");
-    await refresh();
-    if(result.correct && board?.me.floor>oldFloor && version===modal)note.append(l(' 已升至'," Promoted to ")+names[board.me.floor]+l('。','.'),button(l('前往我的楼层',"Go to my floor"),()=>floorLink(board.me.floor),'ghost'));
-  });
   const list=tag('div','choice-list');
-  q.options.forEach((x,i)=>{const label=tag('label','check'),input=tag('input');input.type='checkbox'; input.value=i+1;input.disabled=!snapshot.can_write;label.append(input,document.createTextNode((i+1)+'. '+x));list.append(label);});
-  add(tag('div','hint',snapshot.can_write?(q.solved?l('你已经答对过这道题。',"You have already solved this question."):q.mine?l('出题人可以试答自己的题。',"You can try your own question."):l('不定项选择，请选出全部正确项。',"Select all correct options.")):l('可以阅读所有选项，成为本层居民后即可提交答案。',"You can read all the options. Reach this floor to submit an answer.")),list);
-  if(!snapshot.can_write)go.hidden=true;body.append(form);
+  q.options.forEach((option,i)=>{
+    const label=tag('label','check'), input=tag('input');
+    input.type='checkbox';input.value=i+1;
+    label.append(input,document.createTextNode((i+1)+'. '+option));list.append(label);
+  });
+  let remaining=q.attempts_remaining;
+  const quota=tag('p','hint');
+  const {form,add,go}=makeForm(l('提交答案','Submit answer'),async note=>{
+    if (!snapshot.can_write || remaining===0) return;
+    const picks=Array.from(list.querySelectorAll('input:checked'),x=>Number(x.value));
+    if(!picks.length)throw Error(l('请至少选择一个选项。','Select at least one option.'));
+    let result;
+    try {
+      result=await rpc('jl_answer',{p_id:q.id,p_epoch:snapshot.epoch,p_picks:picks});
+    } catch (err) {
+      if(version!==modal)return;
+      if(err.code==='JL002') updateQuota(0);
+      await refresh();
+      const latest=board?.questions.find(item=>item.id===q.id);
+      if(version===modal && latest) updateQuota(latest.attempts_remaining);
+      throw err;
+    }
+    if(version!==modal)return;
+    updateQuota(result.attempts_remaining);
+    note.textContent=result.correct
+      ? (result.gained?l('答对了，本层获得 1 分。','Correct. You earned one point on your floor.'):l('答对了，本次不再计分。','Correct. No additional point this time.'))
+      : l('答案不完全正确。','That set of options is incorrect.');
+    await refresh();
+    if(version!==modal)return;
+    const latest=board?.questions.find(item=>item.id===q.id);
+    if(latest) updateQuota(latest.attempts_remaining);
+    if(result.correct && board?.me?.floor>snapshot.me.floor) note.append(l(' 已升至',' Promoted to ')+names[board.me.floor]+l('。','.'),button(l('前往我的楼层','Go to my floor'),()=>floorLink(board.me.floor),'ghost'));
+  });
+  function updateQuota(value) {
+    remaining=value;
+    quota.hidden=!snapshot.can_write || !Number.isInteger(value);
+    quota.textContent=quota.hidden?'':attemptsLabel(value);
+    const locked=!snapshot.can_write || value===0;
+    go.hidden=locked;
+    for(const input of list.querySelectorAll('input')) input.disabled=locked;
+  }
+  updateQuota(remaining);
+  add(tag('div','hint',snapshot.can_write?(q.solved?l('你已经答对过这道题。','You have already solved this question.'):q.mine?l('出题人可以试答自己的题。','You can try your own question.'):l('不定项选择，请选出全部正确项。','Select all correct options.')):l('可以阅读所有选项，成为本层居民后即可提交答案。','You can read all options. Reach this floor to submit an answer.')),list,quota);
+  body.append(form);
 }
 function composeQuestion(){
   const f=floor,epoch=board.epoch,version=showModal(l('在',"")+names[f]+l('出题'," · Set a question"));
@@ -239,7 +274,7 @@ function openRules(){
   const rules=[
     [l('看题、旁听和发言',"Reading and participating"),l('所有人都能看九层楼的全部试题。游客可旁听一楼。注册即为一楼居民，可以在本层及以下答题、发言，再往上一层可以旁听。',"Anyone can read questions on all nine floors. Guests can read Floor 1 discussions. Residents can answer and post on their own floor and below, and read discussions one floor higher.")],
     [l('谁有资格出题',"Who can set questions"),l('每层得分前九名和所有楼上居民都可自愿出题。同分时，先到达本层的人优先。最初是一楼最早到达的九人出题。',"The top nine on a floor and every resident above it can set questions there. Ties go to whoever arrived on that floor first.")],
-    [l('怎样得分',"Earning points"),l('在自己居住的楼层，完整选对他人的一道有效题得 1 分。重答、自己的题、楼下的题和零分题都不加分。答错后可以重试。',"Earn one point the first time you correctly answer another resident’s scored question on your own floor. Choose the complete set of correct options. You can retry.")],
+    [l('怎样得分',"Earning points"),l('在自己居住的楼层，完整选对他人的一道有效题得 1 分。重答、自己的题、楼下的题和零分题都不加分。每个账号每道题最多提交两次，答对和答错都占一次。',"Earn one point the first time you correctly answer another resident’s scored question on your own floor. Choose the complete set of correct options. Each account can submit at most two answers per question. Both correct and incorrect submissions count.")],
     [l('怎样升楼',"Moving up"),l('本层超过九人，并且有人得分达到九分，最高分居民升一楼。同分时按到达本层的次序。每升一人，重新计算，直至各层稳定。',"When a floor has more than nine residents and at least one has nine points, the highest scorer moves up. Ties go to the earliest arrival on that floor. The system repeats until all floors settle.")],
     [l('出题的限额',"Scored question limits"),l('每人每层最多九道有效题，每层最多八十一道。超过个人限额的新题计零分。满额时先比较出题人所在楼层，再比较其本层得分，同等优先级保留较新的题。被挤出的题继续公开，所得分数随之撤销。',"Each resident can have nine scored questions per floor. Each floor holds up to 81. At capacity, the author’s floor and then their score determine priority. At equal priority the newer question wins. Displaced questions stay public and their points are withdrawn.")],
     [l('九楼满员之后',"When the top floor fills"),l('第十人进入九楼时，整栋楼下降一层。按老九楼分数和到达次序选出一人进入新九楼。原一楼试题归零，原二楼试题和分数随层下移，两层讨论合并。',"When the tenth resident reaches Floor 9, the tower shifts down. The highest scorer from the old Floor 9 takes the new top spot, with arrival order breaking ties. Old Floor 1 questions lose their points. Floor 2 questions and points move down, and the two discussion areas merge.")]
