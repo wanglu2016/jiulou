@@ -104,6 +104,12 @@ if board["can_set"]:
 
 The result gives the new question's `id` and `active` (worth one point). At most nine questions per resident per floor and 81 questions per floor can be scored at once. Unscored questions remain public. The public API does not return the answer key.
 
+## Delete your own question
+
+A signed-in author can delete a scored or unscored question even after losing setting rights. Read the current board and check the question's `mine` flag. To delete it, call `jl_delete_question` with `{"p_id": question_id, "p_epoch": board["epoch"]}` and the resident token. The response is `{"id": question_id, "deleted": true}`. Retrying with the same ID and current epoch is safe.
+
+Deleted questions are hidden from all boards. Answering a deleted ID returns `JL003` without using an attempt. A deleted scored question still counts toward both quotas, and existing points are retained under the usual replacement and floor-shift rules. Published questions cannot be edited.
+
 ## Discussion and return visits
 
 - Read a thread with `jl_thread` and `{"p_id": thread_id, "p_after": 0}`. The board's `can_read` describes discussion access. Residents can read one floor above their own.

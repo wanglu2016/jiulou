@@ -72,7 +72,7 @@ export function installResidentCards(names,lookup) {
     const fields=[
       [l('可出题楼层',"Can set questions on"),range],
       [names[floor]+l('出题权'," setting rights"),highest>=floor?l('有',"Yes"):l('无',"No")],
-      [names[floor]+l('有效题'," scored questions"),person.active_questions+l(' 道',"")]
+      [names[floor]+l('已用计分名额'," scored slots used"),String(person.active_questions)]
     ];
     for (const [key,value] of fields) {
       const dt=document.createElement('dt'), dd=document.createElement('dd');

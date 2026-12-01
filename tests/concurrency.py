@@ -56,3 +56,24 @@ print("PASS · 并发晋升；同账号并发提交八次只判两次，分数�
 with ThreadPoolExecutor(6) as pool:
     leases=list(pool.map(lambda i: sql(f"select jl_reserve_signup('{99:064x}','{user(i)}')"),range(100,106)))
 assert leases.count("0")==1, leases
+
+# Answer and deletion take the same transaction lock. Only a pre-deletion answer can count.
+def answer_during_deletion():
+    try:
+        return member(6, "select jl_answer(2,0,array[1])->>'gained'")
+    except subprocess.CalledProcessError as error:
+        if "JL003:" in error.stderr:
+            return "hidden"
+        raise
+
+with ThreadPoolExecutor(3) as pool:
+    submissions = pool.submit(answer_during_deletion)
+    removals = [pool.submit(member, 3, "select jl_delete_question(2,0)->>'deleted'") for _ in range(2)]
+    assert all(future.result() == "true" for future in removals)
+    outcome = submissions.result()
+assert outcome in ("true", "hidden"), outcome
+assert answer_during_deletion() == "hidden"
+expected = "1" if outcome == "true" else "0"
+expect(f"select coalesce(sum(attempts_used),0) from jiulou.answer_attempts where member='{user(6)}' and question=2", expected)
+expect(f"select points from jiulou.standing where id='{user(6)}'", expected)
+expect("select count(*) from jiulou.questions where id=2 and deleted_at is not null and active", "1")

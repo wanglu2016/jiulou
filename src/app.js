@@ -143,7 +143,7 @@ function render() {
   $('intro').textContent=me?(b.can_write?l('你可以在这里答题、发帖，也可以回复同层的讨论。',"You can answer questions, start discussions and reply here."):b.can_read?l('你可以旁听本层讨论。升入本层后即可答题、发言。',"You can read discussions here. Reach this floor to answer or post."):l('本层试题向你开放。到达',"Questions here are public. Discussions open when you reach ")+names[floor-1]+l('后可以旁听讨论。',"."))
     :(floor===1?l('试题向所有人开放。游客可以在一楼旁听，注册后即可发言。',"Anyone can read the questions. Guests can read discussions on Floor 1. Join to take part."):l('你可以浏览本层全部试题。成为',"Questions here are public. Discussions open when you reach ")+names[floor-1]+l('居民后可以旁听讨论。',"."));
   $('stats').replaceChildren();
-  for(const [v,label] of [[f.residents,l('本层居民',f.residents===1?"resident":"residents")],[f.active,l('有效试题',f.active===1?"scored question":"scored questions")]]){
+  for(const [v,label] of [[f.residents,l('本层居民',f.residents===1?"resident":"residents")],[f.active,l('已用计分名额',f.active===1?"scored slot used":"scored slots used")]]){
     const item=tag('span');item.append(tag('b','',String(v)),document.createTextNode(label));$('stats').append(item);
   }
   if(me){const s=tag('span','',names[me.floor]+l('居民 · '," resident · ")+me.points+l(' 分'," pts"));$('stats').append(s);}
@@ -192,6 +192,9 @@ function openQuestion(q){
       result=await rpc('jl_answer',{p_id:q.id,p_epoch:snapshot.epoch,p_picks:picks});
     } catch (err) {
       if(version!==modal)return;
+      if(err.code==='JL003'){
+        dialog.close();toast(describeError(err));await refresh();return;
+      }
       if(err.code==='JL002') updateQuota(0);
       await refresh();
       const latest=board?.questions.find(item=>item.id===q.id);
@@ -219,6 +222,21 @@ function openQuestion(q){
   }
   updateQuota(remaining);
   add(tag('div','hint',snapshot.can_write?(q.solved?l('你已经答对过这道题。','You have already solved this question.'):q.mine?l('出题人可以试答自己的题。','You can try your own question.'):l('不定项选择，请选出全部正确项。','Select all correct options.')):l('可以阅读所有选项，成为本层居民后即可提交答案。','You can read all options. Reach this floor to submit an answer.')),list,quota);
+  body.append(form);
+  if(q.mine)body.append(button(l('删除题目','Delete question'),()=>confirmDeleteQuestion(q,snapshot.epoch),'ghost'));
+}
+
+function confirmDeleteQuestion(q,epoch){
+  const version=showModal(l('删除题目','Delete question'));
+  const {form,add}=makeForm(l('确认删除','Confirm deletion'),async ()=>{
+    await rpc('jl_delete_question',{p_id:q.id,p_epoch:epoch});
+    if(version===modal)dialog.close();
+    await refresh();
+    toast(l('题目已删除。','Question deleted.'));
+  });
+  add(tag('h3','question-title',q.title),tag('p','',l('删除后，所有人都无法再查看或回答这道题。','After deletion, nobody can view or answer this question.')));
+  if(q.active)add(tag('p','hint',l('这道计分题仍占用你和本层的名额，已获得的积分保留。','This scored question still counts toward your quota and the floor limit. Existing points are retained.')));
+  form.querySelector('.form-actions').prepend(button(l('取消','Cancel'),()=>dialog.close(),'outline'));
   body.append(form);
 }
 function composeQuestion(){
@@ -277,6 +295,7 @@ function openRules(){
     [l('怎样得分',"Earning points"),l('在自己居住的楼层，完整选对他人的一道有效题得 1 分。重答、自己的题、楼下的题和零分题都不加分。每个账号每道题最多提交两次，答对和答错都占一次。',"Earn one point the first time you correctly answer another resident’s scored question on your own floor. Choose the complete set of correct options. Each account can submit at most two answers per question. Both correct and incorrect submissions count.")],
     [l('怎样升楼',"Moving up"),l('本层超过九人，并且有人得分达到九分，最高分居民升一楼。同分时按到达本层的次序。每升一人，重新计算，直至各层稳定。',"When a floor has more than nine residents and at least one has nine points, the highest scorer moves up. Ties go to the earliest arrival on that floor. The system repeats until all floors settle.")],
     [l('出题的限额',"Scored question limits"),l('每人每层最多九道有效题，每层最多八十一道。超过个人限额的新题计零分。满额时先比较出题人所在楼层，再比较其本层得分，同等优先级保留较新的题。被挤出的题继续公开，所得分数随之撤销。',"Each resident can have nine scored questions per floor. Each floor holds up to 81. At capacity, the author’s floor and then their score determine priority. At equal priority the newer question wins. Displaced questions stay public and their points are withdrawn.")],
+    [l('删除自己的题目',"Deleting your questions"),l('打开自己发布的题目即可删除。删除后题目隐藏，无法再作答。计分题仍占个人和本层名额，已有积分保留，满额替换和整楼下沉时照常结算。已发布的题目暂不支持编辑。',"Open a question you published to delete it. Deletion hides it and closes submissions. A scored question still uses a personal and floor slot, and existing points are retained. Normal replacement and floor-shift rules still apply. Published questions cannot be edited.")],
     [l('九楼满员之后',"When the top floor fills"),l('第十人进入九楼时，整栋楼下降一层。按老九楼分数和到达次序选出一人进入新九楼。原一楼试题归零，原二楼试题和分数随层下移，两层讨论合并。',"When the tenth resident reaches Floor 9, the tower shifts down. The highest scorer from the old Floor 9 takes the new top spot, with arrival order breaking ties. Old Floor 1 questions lose their points. Floor 2 questions and points move down, and the two discussion areas merge.")]
   ];
   for(const [h,p] of rules){const el=tag('section','rule');el.append(tag('h3','',h),tag('p','',p));body.append(el);}

@@ -25,16 +25,80 @@ const board = f => value('select jl_board($1)', [f]);
 const ask = (f, title, active=true, options=['甲','乙','丙'], answers=[1,3]) =>
   value('select jl_question($1,0,$2,$3,$4,$5)',[f,title,options,answers,active]);
 const answer = (id,picks=[3,1]) => value('select jl_answer($1,0,$2)',[id,picks]);
+const remove = (id,epoch=0) => value('select jl_delete_question($1,$2)',[id,epoch]);
 async function fresh() {
   await db.exec("reset role; truncate jiulou.signup_windows,jiulou.posts,jiulou.answer_attempts,jiulou.solves,jiulou.questions,jiulou.members,auth.users restart identity; update jiulou.state set epoch=0;");
 }
 before(async () => {
   db = new PGlite();
   const migrations = await readdir(new URL('../supabase/migrations/',import.meta.url));
-  for (const file of ['tests/auth-fixture.sql', ...migrations.filter(f=>f.endsWith('.sql')).sort().map(f=>'supabase/migrations/'+f)])
+  for (const file of ['tests/auth-fixture.sql', ...migrations.filter(f=>f.endsWith('.sql')).sort().map(f=>'supabase/migrations/'+f)]) {
+    if (file.endsWith('_author_question_deletion.sql')) {
+      await enroll(1); await ask(1,'升级前的试题'); await enroll(2); await answer(1);
+      await db.exec('reset role');
+    }
     await db.exec(await readFile(new URL('../'+file,import.meta.url),'utf8'));
+  }
 });
 after(async () => db?.close());
+
+test('升级前已发布的题仍可见，已得积分和剩余答题次数均保留', async () => {
+  await as(2);
+  const b=await board(1);
+  assert.equal(b.questions[0].title,'升级前的试题');
+  assert.equal(b.questions[0].attempts_remaining,1);
+  assert.equal(b.me.points,1);
+  await as(1); await remove(1);
+  await as(2); assert.equal((await board(1)).me.points,1);
+});
+
+test('仅原作者可删题；失去出题权后仍可删除，重试不会退还名额或扣分', async () => {
+  await fresh();
+  for(let i=1;i<=10;i++) await enroll(i);
+  await as(9);
+  const scored=(await ask(1,'本层计分题')).id;
+  for(let i=1;i<9;i++) await ask(1,'计分题'+i);
+  const practice=(await ask(1,'零分题',false)).id;
+  await as(null); await assert.rejects(remove(scored),/permission denied/);
+  await as(10); await answer(scored);
+  await assert.rejects(remove(scored),{code:'JL003'});
+  await as(9); assert.equal((await board(1)).can_set,false);
+  for(const epoch of [99,null]) await assert.rejects(remove(scored,epoch),/下沉/);
+  for(const id of [scored,practice]) {
+    for(let attempt=0;attempt<2;attempt++) assert.deepEqual(await remove(id),{id,deleted:true});
+  }
+  for(const viewer of [null,9,10]){
+    await as(viewer);
+    const b=await value('select jl_board_with_residents(1)');
+    assert.equal(b.questions.length,8);
+    assert.equal(b.questions.some(q=>q.id===scored || q.id===practice),false);
+    assert.deepEqual(b.questions,(await board(1)).questions);
+    assert.equal(b.floors[0].active,9);
+    if(viewer===10)assert.equal(b.me.points,1);
+  }
+  await assert.rejects(answer(scored),{code:'JL003'});
+  await db.exec('reset role');
+  assert.equal(await value('select attempts_used from jiulou.answer_attempts where question=$1',[scored]),1);
+  assert.equal(await value('select count(*)::int from jiulou.questions where deleted_at is not null'),2);
+  // Restore setting rights; the deleted scored question still occupies the ninth slot.
+  await db.query('update jiulou.members set floor=2 where id=$1',[uid(9)]);
+  await as(9); assert.equal((await ask(1,'删除后的新题')).active,false);
+  const profile=await value('select jl_residents(1,9)');
+  assert.equal(profile[0].active_questions,9);
+});
+
+test('隐藏过滤在分页之前执行，整页删除后仍能读到下一道公开题', async () => {
+  await fresh(); await enroll(1);
+  for(let i=1;i<=44;i++) {
+    const q=await ask(1,'第'+i+'题',false);
+    if(i>=23) await remove(q.id);
+  }
+  await as(null);
+  const page=(await board(1)).questions;
+  assert.deepEqual(page.map(q=>q.id),Array.from({length:21},(_,i)=>22-i));
+  const next=await value('select jl_board(1,$1,null)',[page[19].id]);
+  assert.deepEqual(next.questions.map(q=>q.id),[2,1]);
+});
 
 test('游客能看全部试题、一楼正文与回复，直接访问二楼讨论也受限', async () => {
   await fresh(); await enroll(1);
@@ -165,7 +229,9 @@ test('81 道满额后，楼上题顶替低楼低分作者的最早题，历史�
     await as(i); for(let j=1;j<=9;j++) await ask(1,'题'+i+'-'+j);
   }
   await as(10); await answer(1);
-  assert.equal((await board(1)).me.points,1);
+  await as(1); await remove(1);
+  await as(10); assert.equal((await board(1)).me.points,1);
+  assert.equal((await board(1)).floors[0].active,81);
   await db.exec('reset role'); await db.query('update jiulou.members set floor=9 where id=$1',[uid(9)]);
   // Author 9 already has 9 questions: another account from above supplies the challenger.
   await enroll(11); await db.exec('reset role');
@@ -174,7 +240,9 @@ test('81 道满额后，楼上题顶替低楼低分作者的最早题，历史�
   await as(10); const b=await board(1);
   assert.equal(b.floors[0].active,81); assert.equal(b.me.points,0);
   const first=await value('select jl_board(1,2,null)');
-  assert.equal(first.questions[0].active,false);
+  assert.deepEqual(first.questions,[]);
+  await db.exec('reset role');
+  assert.equal(await value('select active from jiulou.questions where id=1'),false);
 });
 
 test('九楼第十人触发下沉，老九楼按本层到达顺序决胜，旧题与讨论随楼迁移', async () => {
@@ -188,11 +256,18 @@ test('九楼第十人触发下沉，老九楼按本层到达顺序决胜，旧�
   await as(22); await ask(1,'老一楼的题'); await value("select jl_post(1,0,'老一楼讨论','正文')");
   await as(23); await answer(2);
   await as(1); for(let q=0;q<9;q++) await ask(8,'八楼题'+q);
+  await as(20);
+  const hidden=(await ask(2,'已删二楼题')).id;
+  await remove(hidden);
   await as(10); for(let q=3;q<=11;q++) await answer(q);
   await as(9); const b=await board(1);
   assert.equal(b.epoch,1); assert.equal(b.me.floor,9);
   assert.equal(b.floors[8].residents,1); assert.equal(b.floors[7].residents,9);
   assert.deepEqual(b.questions.map(q=>[q.title,q.active]),[['老一楼的题',false],['原来在二楼',true]]);
+  assert.equal(b.floors[0].active,2);
+  await as(20); await assert.rejects(remove(hidden,0),/下沉/);
+  await remove(hidden,1);
+  await assert.rejects(value('select jl_answer($1,1,array[1,3])',[hidden]),{code:'JL003'});
   assert.equal(b.threads.length,2); await as(23); assert.equal((await board(1)).me.points,0);
   await assert.rejects(value("select jl_post(1,0,'旧楼','旧页面')"),/下沉/);
   await assert.rejects(answer(2),/下沉/);

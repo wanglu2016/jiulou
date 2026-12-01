@@ -1,6 +1,8 @@
 export const english=document.documentElement.lang==='en';
 export const l=(zh,en)=>english?en:zh;
 const errors={
+  '题目已不可用。':'This question is no longer available.',
+  '题目不存在或不属于你。':'Question not found or you are not its author.',
   '本账号已用完这道题的两次答题机会。':'You have used both attempts for this question.',
   '当前楼层还不能在这里发言。':'Reach this floor to post here.',
   '昵称最多 40 字。':'Use up to 40 characters for your nickname.',
